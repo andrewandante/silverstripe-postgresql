@@ -48,6 +48,13 @@ class PostgreSQLSchemaManager extends DBSchemaManager
 
     protected function indexKey($table, $index, $spec)
     {
+        // indexList() keys indexes by their original SilverStripe name, recovered from the comment
+        // stored on each index. Indexes created before those comments existed are keyed by their
+        // hashed postgres name instead, so fall back to that.
+        $indexList = $this->indexList($table);
+        if (isset($indexList[$index])) {
+            return $index;
+        }
         return $this->buildPostgresIndexName($table, $index);
     }
 
