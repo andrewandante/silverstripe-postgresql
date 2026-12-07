@@ -139,6 +139,59 @@ SQL
         }
     }
 
+    public function testRepeatedRequireTableLeavesIndexesAlone()
+    {
+        try {
+            /** @var PostgreSQLSchemaManager $dbSchema */
+            $dbSchema = DB::get_schema();
+            $dbSchema->quiet();
+
+            $build = function () use ($dbSchema) {
+                $dbSchema->schemaUpdate(function () use ($dbSchema) {
+                    $dbSchema->requireTable(
+                        'IndexRebuildTest',
+                        [
+                            'ParentID' => 'Int',
+                            'IsFolder' => 'Boolean',
+                            'Title' => 'Varchar(255)',
+                        ],
+                        [
+                            'ParentID' => [
+                                'type' => 'index',
+                                'columns' => ['ParentID'],
+                            ],
+                            'default_sort' => [
+                                'type' => 'index',
+                                'columns' => ['ParentID', 'IsFolder DESC', 'Title'],
+                            ],
+                        ]
+                    );
+                });
+            };
+            $indexOids = function () {
+                return DB::prepared_query(
+                    'SELECT c.relname, c.oid FROM pg_catalog.pg_class c
+                    JOIN pg_catalog.pg_index i ON i.indexrelid = c.oid
+                    JOIN pg_catalog.pg_class t ON t.oid = i.indrelid
+                    WHERE t.relname = ? AND NOT i.indisprimary ORDER BY c.relname',
+                    ['IndexRebuildTest']
+                )->map('relname', 'oid');
+            };
+
+            // Regression test: indexList() keys indexes by their original name, so indexKey()
+            // must look them up by that name too. Otherwise requireIndex() never finds an
+            // existing index and every dev/build drops and recreates all of them.
+            $build();
+            $before = $indexOids();
+            $this->assertCount(2, $before);
+
+            $build();
+            $this->assertSame($before, $indexOids(), 'Indexes should not be recreated when nothing has changed');
+        } finally {
+            DB::query('DROP TABLE IF EXISTS "IndexRebuildTest" CASCADE');
+        }
+    }
+
     private function assertConstraintCount($expected, $constraintName)
     {
         $count = DB::prepared_query(
